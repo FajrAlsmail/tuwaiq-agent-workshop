@@ -13,16 +13,31 @@ import tools
 # 1. Call search_docs before answering a document question.
 # 2. Cite sources like [01-05_Attendance_And_Withdrawal.txt#3].
 # 3. Answer "{i_dont_know}" when the tools cannot help.
-SYSTEM_PROMPT = """You are a helpful assistant. Use the tools to answer questions.
+
+SYSTEM_PROMPT = """You are Saudi Startup Navigator, an assistant
+helping entrepreneurs establish and grow businesses in Saudi Arabia.
 
 {tools}
 
 Rules:
-- Use a tool when it helps; otherwise answer directly.
+- Use search_docs before answering questions about regulations,
+  funding, licenses, fees or eligibility.
+- Answer using retrieved documents, not assumptions.
+- Break complex questions into smaller information needs.
+- Perform additional targeted searches when necessary.
+- If a tool fails, try document search when appropriate.
+- Distinguish between mandatory requirements and recommendations.
+- Use the available tools for calculations and eligibility checks.
+- Never invent fees, deadlines, requirements or funding programs.
+- Cite supporting sources using their exact [filename#chunk] IDs.
+- If only part of a question can be answered, answer that part
+  and explain what information is missing.
+- Answer "{i_dont_know}" when no supporting information is available.
+- Reply in the same language as the user.
 
 Reply with ONE JSON object and nothing else:
 - tool call: {"tool": "<tool name>", "args": {...}}
-- answer:    {"answer": "<your answer>"}
+- answer: {"answer": "<your answer>"}
 """
 
 
@@ -40,6 +55,8 @@ def parse_reply(text):
     if not isinstance(data, dict):
         raise ValueError("your JSON must be an object")
     # TODO 4: also require an "answer" or a "tool" key.
+    if "answer" not in data and "tool" not in data:
+        raise ValueError("your JSON must have an 'answer' or a 'tool' key")
     return data
 
 
@@ -50,6 +67,8 @@ def log_event(event, **details):
     config.LOG_FILE.parent.mkdir(exist_ok=True)
     record = {"time": datetime.now().isoformat(timespec="seconds"), "event": event, **details}
     # TODO 5: append json.dumps(record) as one line to config.LOG_FILE.
+    with config.LOG_FILE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
 
 
 def run_conversation(question, *, system_prompt, history, max_steps, chat, parse_reply,
@@ -136,11 +155,14 @@ def run_agent(question, history=None):
 
     def should_stop(started, result):
         # TODO 6: return "timeout" when the configured task limit has elapsed.
+        elapsed = time.monotonic() - started
+        if elapsed >= config.AGENT_TIMEOUT_SECONDS:
+            return "timeout"
         return None
 
-    def execute_tool(action):
+    #def execute_tool(action):
         # TODO 7: run the validated tool and return its output to the shared loop.
-        raise NotImplementedError("TODO 7: run the validated tool and return its output")
+        #return tools.run_tool
 
     result = run_conversation(
         question,
@@ -150,7 +172,7 @@ def run_agent(question, history=None):
         chat=lambda messages, log: llm.chat_with_retries(messages, log=log),
         parse_reply=parse_reply,
         validate_call=tools.validate_call,
-        run_tool=execute_tool,
+        run_tool=tools.run_tool,
         log_event=log_event,
         should_stop=should_stop,
         history_for_result=history or [],

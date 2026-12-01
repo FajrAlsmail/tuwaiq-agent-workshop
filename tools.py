@@ -82,41 +82,91 @@ def parse_date(text):
     return datetime.strptime(text, "%Y-%m-%d").date()
 
 
-def get_deadline(name):
-    """Find a deadline by name and say how many days are left."""
-    deadlines = load_deadlines()
-    found = find_deadline(name, deadlines)
-    if found is None:
-        return f"No deadline called '{name}'."
-    row = deadlines[found]
-    try:
-        day = parse_date(row["date"])
-    except ValueError:
-        return f"The date of '{found}' in deadlines.csv is not a valid YYYY-MM-DD date."
-    days_left = (day - date.today()).days
-    note = f" {row['note']}." if row.get("note") else ""
-    return f"{row['name']}: {day:%A %d %B %Y} ({days_left} days from today).{note}"
+def startup_cost(registration_fee, license_fee,
+                 monthly_expenses, months, other_costs):
 
+    values = [
+        registration_fee, license_fee,
+        monthly_expenses, months, other_costs
+    ]
+
+    if any(v < 0 for v in values):
+        raise ValueError("Values cannot be negative.")
+
+    initial_cost = (
+        registration_fee + license_fee + other_costs
+    )
+
+    operating_cost = monthly_expenses * months
+
+    return {
+        "initial_cost_SAR": initial_cost,
+        "operating_cost_SAR": operating_cost,
+        "total_cost_SAR": initial_cost + operating_cost
+    }
+
+def funding_gap(total_cost, available_capital,
+                confirmed_funding):
+
+    if min(total_cost, available_capital,
+           confirmed_funding) < 0:
+        raise ValueError("Values cannot be negative.")
+
+    available = available_capital + confirmed_funding
+    gap = max(0, total_cost - available)
+
+    return {
+        "required_capital_SAR": total_cost,
+        "available_capital_SAR": available,
+        "funding_gap_SAR": gap,
+        "fully_funded": gap == 0
+    }
 
 # ---------------------------------------------------------------- the registry
 TOOLS = {
     "search_docs": {
         "function": search_docs,
-        "description": "Search the documents. Returns the most relevant passages, each labelled with its source.",
+        "description": (
+            "Search official startup documents for "
+            "regulations, funding and requirements."
+        ),
         "args": {"query": str},
     },
+
     "calculator": {
         "function": calculator,
-        "description": "Work out an arithmetic expression, e.g. '12 * (3 + 4)'.",
+        "description": "Evaluate arithmetic expressions.",
         "args": {"expression": str},
     },
-    "get_deadline": {
-        "function": get_deadline,
-        "description": "Look up the date of a named deadline or event, and how many days are left.",
-        "args": {"name": str},
+
+    "startup_cost": {
+        "function": startup_cost,
+        "description": (
+            "Calculate startup and operating costs in SAR. "
+            "Use only documented or user-provided values."
+        ),
+        "args": {
+            "registration_fee": float,
+            "license_fee": float,
+            "monthly_expenses": float,
+            "months": int,
+            "other_costs": float,
+        },
+    },
+
+    "funding_gap": {
+        "function": funding_gap,
+        "description": (
+            "Calculate remaining funding needed after "
+            "available capital and confirmed funding."
+        ),
+        "args": {
+            "total_cost": float,
+            "available_capital": float,
+            "confirmed_funding": float,
+        },
     },
 }
-
 
 def describe_registry(registry):
     """Describe any registry with the standard tool metadata shape."""
@@ -133,11 +183,32 @@ def describe_tools():
 
 
 def validate_call(call):
-    """Check a tool call from the LLM before we run it.
-    Returns None when it is fine, or an error message the LLM can read and fix."""
-    # TODO (Session 1): check the tool name, that args is a dict, and that the arguments match TOOLS
-    return None  # no checks yet: every call is accepted
 
+    name = call.get("tool")
+    args = call.get("args")
+
+    if not isinstance(name, str) or name not in TOOLS:
+        return "Unknown tool."
+
+    if not isinstance(args, dict):
+        return "Arguments must be a dictionary."
+
+    expected = TOOLS[name]["args"]
+
+    if set(args) != set(expected):
+        return f"Expected arguments: {list(expected)}"
+
+    for key, kind in expected.items():
+
+        if kind == float:
+            valid = type(args[key]) in (int, float)
+        else:
+            valid = type(args[key]) is kind
+
+        if not valid:
+            return f"Invalid type for argument: {key}"
+
+    return None
 
 def run_tool(call):
     """Run one (already validated) tool call. Errors inside the tool come back as text,
